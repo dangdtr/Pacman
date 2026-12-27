@@ -41,7 +41,12 @@ enum class GhostName : std::uint8_t { Blinky, Pinky, Inky, Clyde };
 class Maze {
 public:
     explicit Maze(std::string_view ascii);  // throws std::invalid_argument
-    static const Maze& classic();
+
+    // The built-in levels, smallest first. The first one is the 2021 maze.
+    static const std::vector<Maze>& all();
+    static const Maze& classic() { return all().front(); }
+
+    friend bool operator==(const Maze&, const Maze&) = default;
 
     int width() const { return width_; }
     int height() const { return height_; }

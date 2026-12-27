@@ -4,6 +4,7 @@
 #include <array>
 #include <cstdlib>
 #include <limits>
+#include <stdexcept>
 #include <utility>
 
 namespace pac {
@@ -54,11 +55,9 @@ Point position(const Actor& a) {
     return {a.cell.x * kCellUnits + by.x * a.progress, a.cell.y * kCellUnits + by.y * a.progress};
 }
 
-Game::Game(Maze maze, std::uint32_t seed) : maze_(std::move(maze)), rng_(seed) {
-    if (const auto exit = maze_.ghost_start(GhostName::Blinky)) {
-        to_exit_ = maze_.distances_to(*exit);
-        to_home_ = maze_.distances_to(maze_.ghost_start(GhostName::Pinky).value_or(*exit));
-    }
+Game::Game(std::vector<Maze> mazes, std::uint32_t seed, std::size_t first)
+    : mazes_(std::move(mazes)), current_(first), rng_(seed) {
+    if (current_ >= mazes_.size()) throw std::out_of_range("no such maze");
     start_level();
 }
 
@@ -68,13 +67,17 @@ void Game::enter(Phase p) {
 }
 
 void Game::start_level() {
-    items_ = maze_.items();
+    if (const auto exit = maze().ghost_start(GhostName::Blinky)) {
+        to_exit_ = maze().distances_to(*exit);
+        to_home_ = maze().distances_to(maze().ghost_start(GhostName::Pinky).value_or(*exit));
+    }
+    items_ = maze().items();
     items_left_ = static_cast<int>(std::ranges::count_if(items_, [](Item i) { return i != Item::None; }));
     reset_actors();
 }
 
 void Game::reset_actors() {
-    pacman_ = {maze_.pacman_start(), Dir::Left, 0};
+    pacman_ = {maze().pacman_start(), Dir::Left, 0};
     wanted_ = Dir::Left;
     pacman_moving_ = false;
     mode_ = 0;
@@ -84,7 +87,7 @@ void Game::reset_actors() {
 
     ghosts_.clear();
     for (const GhostName name : {GhostName::Blinky, GhostName::Pinky, GhostName::Inky, GhostName::Clyde}) {
-        const auto start = maze_.ghost_start(name);
+        const auto start = maze().ghost_start(name);
         if (!start) continue;
         Ghost g;
         g.name = name;
@@ -95,7 +98,7 @@ void Game::reset_actors() {
     }
     for (Ghost& g : ghosts_) {
         if (g.state != GhostState::Roaming) continue;
-        if (maze_.tile(maze_.step(g.actor.cell, g.actor.dir)) != Tile::Floor) g.actor.dir = choose_dir(g);
+        if (maze().tile(maze().step(g.actor.cell, g.actor.dir)) != Tile::Floor) g.actor.dir = choose_dir(g);
     }
     enter(Phase::Ready);
 }
@@ -123,6 +126,7 @@ void Game::tick() {
         case Phase::LevelClear:
             if (phase_ticks_ < kLevelClearTicks) break;
             ++level_;
+            current_ = (current_ + 1) % mazes_.size();
             start_level();
             break;
         case Phase::GameOver: break;
@@ -158,18 +162,18 @@ void Game::reverse_ghosts() {
     for (Ghost& g : ghosts_) {
         if (g.state != GhostState::Roaming) continue;
         Actor& a = g.actor;
-        a.cell = maze_.step(a.cell, a.dir);
+        a.cell = maze().step(a.cell, a.dir);
         a.dir = opposite(a.dir);
         a.progress = kCellUnits - a.progress;
     }
 }
 
-bool Game::open_to_pacman(Dir d) const { return maze_.tile(maze_.step(pacman_.cell, d)) == Tile::Floor; }
+bool Game::open_to_pacman(Dir d) const { return maze().tile(maze().step(pacman_.cell, d)) == Tile::Floor; }
 
 void Game::move_pacman() {
     Actor& a = pacman_;
     if (a.progress > 0 && wanted_ == opposite(a.dir)) {
-        a.cell = maze_.step(a.cell, a.dir);
+        a.cell = maze().step(a.cell, a.dir);
         a.dir = wanted_;
         a.progress = kCellUnits - a.progress;
     }
@@ -181,7 +185,7 @@ void Game::move_pacman() {
 
     a.progress += kPacmanSpeed;
     if (a.progress < kCellUnits) return;
-    a.cell = maze_.step(a.cell, a.dir);
+    a.cell = maze().step(a.cell, a.dir);
     a.progress -= kCellUnits;
     eat_item();
     if (open_to_pacman(wanted_)) {
@@ -192,7 +196,7 @@ void Game::move_pacman() {
 }
 
 void Game::eat_item() {
-    Item& here = items_[static_cast<std::size_t>(maze_.index(pacman_.cell))];
+    Item& here = items_[static_cast<std::size_t>(maze().index(pacman_.cell))];
     const Item eaten = std::exchange(here, Item::None);
     if (eaten == Item::None) return;
     --items_left_;
@@ -212,7 +216,7 @@ void Game::eat_item() {
 int Game::ghost_speed(const Ghost& g) const {
     if (g.state == GhostState::Eaten) return kEatenSpeed;
     if (g.frightened) return kFrightenedSpeed;
-    if (maze_.is_tunnel(g.actor.cell)) return kTunnelSpeed;
+    if (maze().is_tunnel(g.actor.cell)) return kTunnelSpeed;
     return std::min(kGhostSpeed + kGhostSpeedPerLevel * (level_ - 1), kGhostSpeedMax);
 }
 
@@ -226,10 +230,10 @@ void Game::move_ghost(Ghost& g) {
     Actor& a = g.actor;
     a.progress += ghost_speed(g);
     if (a.progress < kCellUnits) return;
-    a.cell = maze_.step(a.cell, a.dir);
+    a.cell = maze().step(a.cell, a.dir);
     a.progress -= kCellUnits;
 
-    const auto at = static_cast<std::size_t>(maze_.index(a.cell));
+    const auto at = static_cast<std::size_t>(maze().index(a.cell));
     if (g.state == GhostState::Eaten && to_home_[at] == 0) g.state = GhostState::Leaving;
     if (g.state == GhostState::Leaving && to_exit_[at] == 0) g.state = GhostState::Roaming;
     a.dir = choose_dir(g);
@@ -239,9 +243,9 @@ Dir Game::downhill(Cell from, const std::vector<int>& distances) const {
     Dir best = Dir::Up;
     int best_distance = std::numeric_limits<int>::max();
     for (const Dir d : kDirs) {
-        const Cell next = maze_.step(from, d);
-        if (maze_.tile(next) == Tile::Wall) continue;
-        const int distance = distances[static_cast<std::size_t>(maze_.index(next))];
+        const Cell next = maze().step(from, d);
+        if (maze().tile(next) == Tile::Wall) continue;
+        const int distance = distances[static_cast<std::size_t>(maze().index(next))];
         if (distance >= 0 && distance < best_distance) {
             best = d;
             best_distance = distance;
@@ -258,22 +262,22 @@ Dir Game::choose_dir(const Ghost& g) {
     std::array<Dir, 4> options{};
     std::size_t count = 0;
     for (const Dir d : kDirs)
-        if (d != opposite(a.dir) && maze_.tile(maze_.step(a.cell, d)) == Tile::Floor) options[count++] = d;
+        if (d != opposite(a.dir) && maze().tile(maze().step(a.cell, d)) == Tile::Floor) options[count++] = d;
     if (count == 0) return opposite(a.dir);  // dead end
     if (g.frightened) return options[rng_() % count];
 
     const Cell target = target_of(g);
     return *std::min_element(options.begin(), options.begin() + static_cast<std::ptrdiff_t>(count),
                              [&](Dir l, Dir r) {
-                                 return squared_distance(maze_.step(a.cell, l), target) <
-                                        squared_distance(maze_.step(a.cell, r), target);
+                                 return squared_distance(maze().step(a.cell, l), target) <
+                                        squared_distance(maze().step(a.cell, r), target);
                              });
 }
 
 // The four arcade personalities.
 Cell Game::target_of(const Ghost& g) const {
-    const int right = maze_.width() - 1;
-    const int bottom = maze_.height() - 1;
+    const int right = maze().width() - 1;
+    const int bottom = maze().height() - 1;
     const std::array<Cell, 4> corners{Cell{right, 0}, Cell{0, 0}, Cell{right, bottom}, Cell{0, bottom}};
     const Cell corner = corners[static_cast<std::size_t>(g.name)];
     if (mode_ % 2 == 0) return corner;
@@ -294,7 +298,7 @@ Cell Game::target_of(const Ghost& g) const {
 
 void Game::collide() {
     const Point p = position(pacman_);
-    const int around = maze_.width() * kCellUnits;
+    const int around = maze().width() * kCellUnits;
     for (Ghost& g : ghosts_) {
         if (g.state == GhostState::Eaten) continue;
         const Point q = position(g.actor);

@@ -14,7 +14,11 @@ constexpr Uint64 kLongestFrameNs = SDL_NS_PER_SECOND / 10;  // after a hitch, sl
 
 App::App(const std::filesystem::path& assets, const std::filesystem::path& score_file)
     : audio_(assets / "sound"), scores_(score_file) {
-    window_.reset(SDL_CreateWindow("Pac-Man", kScreenWidth, kScreenHeight,
+    // As tall as the biggest maze, if the display has room for it.
+    int height = Maze::all().back().height() * kTilePixels + kHudHeight;
+    SDL_Rect usable;
+    if (SDL_GetDisplayUsableBounds(SDL_GetPrimaryDisplay(), &usable)) height = std::min(height, usable.h * 9 / 10);
+    window_.reset(SDL_CreateWindow("Pac-Man", height * kMenuWidth / kMenuHeight, height,
                                    SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY));
     if (!window_) throw_sdl("cannot open a window");
     sdl_renderer_.reset(SDL_CreateRenderer(window_.get(), nullptr));
@@ -66,7 +70,14 @@ void App::press(SDL_Keycode key) {
         }
         return;
     }
+    const std::size_t mazes = Maze::all().size();
     switch (key) {
+        case SDLK_LEFT: case SDLK_A:
+            if (screen_ == Screen::Menu) first_maze_ = (first_maze_ + mazes - 1) % mazes;
+            break;
+        case SDLK_RIGHT: case SDLK_D:
+            if (screen_ == Screen::Menu) first_maze_ = (first_maze_ + 1) % mazes;
+            break;
         case SDLK_SPACE:
             if (screen_ == Screen::Paused) {
                 screen_ = Screen::Playing;
@@ -87,7 +98,7 @@ void App::press(SDL_Keycode key) {
 }
 
 void App::start_game() {
-    game_.emplace(Maze::classic(), std::random_device{}());
+    game_.emplace(Maze::all(), std::random_device{}(), first_maze_);
     unspent_ns_ = 0;
     screen_ = Screen::Playing;
 }
@@ -119,7 +130,7 @@ void App::advance(Uint64 elapsed_ns) {
 
 void App::draw() {
     switch (screen_) {
-        case Screen::Menu: renderer_->menu(scores_); break;
+        case Screen::Menu: renderer_->menu(scores_, first_maze_); break;
         case Screen::Help: renderer_->help(); break;
         case Screen::Playing: renderer_->game(*game_, scores_.best()); break;
         case Screen::Paused:

@@ -21,9 +21,12 @@ constexpr SDL_Color kCyan{0, 255, 255, 255};
 constexpr float kTile = kTilePixels;
 constexpr int kFrame = 25;  // sprite sheets are 4x4 frames of 25 px
 constexpr float kSpriteSize = 26;
-constexpr float kCentreX = kScreenWidth / 2.0F;
 
 void set_color(SDL_Renderer* r, SDL_Color c) { SDL_SetRenderDrawColor(r, c.r, c.g, c.b, c.a); }
+
+SDL_FColor to_float(SDL_Color c) {
+    return {static_cast<float>(c.r) / 255, static_cast<float>(c.g) / 255, static_cast<float>(c.b) / 255, 1};
+}
 
 SDL_FPoint centre_of(Cell c) {
     return {(static_cast<float>(c.x) + 0.5F) * kTile, (static_cast<float>(c.y) + 0.5F) * kTile};
@@ -42,10 +45,7 @@ Renderer::Renderer(SDL_Renderer* sdl, const std::filesystem::path& images)
       menu_(load(images / "menu_game.png")),
       pacman_(load(images / "pacman.png")),
       ghosts_{load(images / "blinky.png"), load(images / "pinky.png"), load(images / "inky.png"),
-              load(images / "clyde.png")} {
-    if (!SDL_SetRenderLogicalPresentation(sdl_, kScreenWidth, kScreenHeight, SDL_LOGICAL_PRESENTATION_LETTERBOX))
-        throw_sdl("cannot set the screen size");
-}
+              load(images / "clyde.png")} {}
 
 SdlPtr<SDL_Texture> Renderer::load(const std::filesystem::path& file) {
     const std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)> surface(
@@ -53,11 +53,14 @@ SdlPtr<SDL_Texture> Renderer::load(const std::filesystem::path& file) {
     if (!surface) throw_sdl("cannot load " + file.string());
     SdlPtr<SDL_Texture> texture(SDL_CreateTextureFromSurface(sdl_, surface.get()));
     if (!texture) throw_sdl("cannot create a texture for " + file.string());
-    SDL_SetTextureScaleMode(texture.get(), SDL_SCALEMODE_NEAREST);
+    SDL_SetTextureScaleMode(texture.get(), SDL_SCALEMODE_PIXELART);
     return texture;
 }
 
-void Renderer::clear() {
+void Renderer::begin(int width, int height) {
+    width_ = static_cast<float>(width);
+    height_ = static_cast<float>(height);
+    SDL_SetRenderLogicalPresentation(sdl_, width, height, SDL_LOGICAL_PRESENTATION_LETTERBOX);
     set_color(sdl_, {0, 0, 0, 255});
     SDL_RenderClear(sdl_);
 }
@@ -71,23 +74,27 @@ void Renderer::text(std::string_view s, float centre_x, float y, float scale, SD
     SDL_SetRenderScale(sdl_, 1, 1);
 }
 
-void Renderer::menu(const HighScores& scores) {
-    clear();
+void Renderer::menu(const HighScores& scores, std::size_t maze) {
+    begin(kMenuWidth, kMenuHeight);
     SDL_RenderTexture(sdl_, menu_.get(), nullptr, nullptr);
-    text("BEST", kCentreX, 545, 2, kCyan);
+    const Maze& m = Maze::all()[maze];
+    text("< MAP " + std::to_string(maze + 1) + "/" + std::to_string(Maze::all().size()) + "  " +
+             std::to_string(m.width()) + "X" + std::to_string(m.height()) + " >",
+         width_ / 2, 535, 2, kYellow);
+    text("BEST", width_ / 2, 572, 2, kCyan);
     std::string line;
     for (const long s : scores.all()) line += (line.empty() ? "" : "   ") + std::to_string(s);
-    text(line, kCentreX, 575, 2, kWhite);
+    text(line, width_ / 2, 598, 2, kWhite);
 }
 
 void Renderer::help() {
-    clear();
-    text("HOW TO PLAY", kCentreX, 70, 4, kYellow);
+    begin(kMenuWidth, kMenuHeight);
+    text("HOW TO PLAY", width_ / 2, 70, 4, kYellow);
     const std::array lines{"ARROWS OR WASD   MOVE", "ESC             PAUSE", "",
                            "EAT EVERY DOT TO CLEAR", "THE LEVEL. BIG DOTS LET", "YOU EAT THE GHOSTS."};
     float y = 160;
     for (const char* line : lines) {
-        text(line, kCentreX, y, 2, kWhite);
+        text(line, width_ / 2, y, 2, kWhite);
         y += 32;
     }
     const std::array<std::pair<int, const char*>, 4> cast{{{0, "BLINKY  CHASES YOU  "},
@@ -97,15 +104,17 @@ void Renderer::help() {
     y = 385;
     for (const auto& [ghost, line] : cast) {
         sprite(ghosts_[static_cast<std::size_t>(ghost)].get(), 0, 1, {90, y + 8});
-        text(line, kCentreX + 20, y, 2, kWhite);
+        text(line, width_ / 2 + 20, y, 2, kWhite);
         y += 38;
     }
-    text("M: MENU   SPACE: PLAY", kCentreX, 580, 2, kOrange);
+    text("M: MENU   SPACE: PLAY", width_ / 2, 580, 2, kOrange);
 }
 
 void Renderer::game(const Game& game, long best) {
-    clear();
-    const SDL_Rect board{0, 0, kScreenWidth, kMazeHeight};
+    const int board_width = game.maze().width() * kTilePixels;
+    const int board_height = game.maze().height() * kTilePixels;
+    begin(board_width, board_height + kHudHeight);
+    const SDL_Rect board{0, 0, board_width, board_height};
     SDL_SetRenderClipRect(sdl_, &board);
     maze(game);
     if (game.phase() != Phase::GameOver) pacman(game);
@@ -116,7 +125,13 @@ void Renderer::game(const Game& game, long best) {
         text(std::to_string(game.last_ghost_score()), at.x, at.y - 24, 1.5F, kCyan);
     }
     SDL_SetRenderClipRect(sdl_, nullptr);
-    if (game.phase() == Phase::Ready) text("READY!", kCentreX, 11.5F * kTile - 8, 2, kYellow);
+    if (const auto house = game.maze().ghost_start(GhostName::Pinky); house && game.phase() == Phase::Ready) {
+        const float y = centre_of(Cell{house->x, house->y + 2}).y;
+        const SDL_FRect behind{width_ / 2 - 52, y - 9, 104, 18};  // hides the dots under the text
+        set_color(sdl_, {0, 0, 0, 255});
+        SDL_RenderFillRect(sdl_, &behind);
+        text("READY!", width_ / 2, y - 8, 2, kYellow);
+    }
     hud(game, best);
 }
 
@@ -125,8 +140,8 @@ void Renderer::overlay(std::string_view title, std::string_view hint) {
     set_color(sdl_, {0, 0, 0, 190});
     SDL_RenderFillRect(sdl_, nullptr);
     SDL_SetRenderDrawBlendMode(sdl_, SDL_BLENDMODE_NONE);
-    text(title, kCentreX, 230, 5, kYellow);
-    text(hint, kCentreX, 300, 1.5F, kWhite);
+    text(title, width_ / 2, height_ * 0.36F, 5, kYellow);
+    text(hint, width_ / 2, height_ * 0.36F + 70, 1.5F, kWhite);
 }
 
 // Outlines the wall tiles, so the picture always matches the maze being played.
@@ -134,6 +149,8 @@ void Renderer::overlay(std::string_view title, std::string_view hint) {
 void Renderer::trace_walls(const Maze& m) {
     constexpr float half = kTile / 2;
     constexpr float inset = 7;  // from the tile centre to the outline
+    walls_.clear();
+    traced_ = m;
     const auto wall = [&](int x, int y) { return m.tile({x, y}) == Tile::Wall; };
     const auto line = [this](SDL_FPoint a, SDL_FPoint b) {  // two triangles, 2 px thick
         const float length = std::hypot(b.x - a.x, b.y - a.y);
@@ -176,14 +193,29 @@ void Renderer::trace_walls(const Maze& m) {
         }
 }
 
+void Renderer::disc(SDL_FPoint c, float radius, SDL_Color color) {
+    constexpr int slices = 24;
+    const SDL_FColor tint = to_float(color);
+    std::array<SDL_Vertex, slices * 3> fan;
+    const auto rim = [&](int i) {
+        const float a = static_cast<float>(i) / slices * 2 * std::numbers::pi_v<float>;
+        return SDL_Vertex{{c.x + radius * std::cos(a), c.y + radius * std::sin(a)}, tint, {}};
+    };
+    for (int i = 0; i < slices; ++i) {
+        const auto at = static_cast<std::size_t>(i) * 3;
+        fan[at] = {c, tint, {}};
+        fan[at + 1] = rim(i);
+        fan[at + 2] = rim(i + 1);
+    }
+    SDL_RenderGeometry(sdl_, nullptr, fan.data(), static_cast<int>(fan.size()), nullptr, 0);
+}
+
 void Renderer::maze(const Game& game) {
     const Maze& m = game.maze();
-    if (walls_.empty()) trace_walls(m);
+    if (traced_ != m) trace_walls(m);
 
     const bool flash = game.phase() == Phase::LevelClear && game.phase_ticks() / 30 % 2 == 1;
-    const SDL_Color wall = flash ? kWhite : kWall;
-    const SDL_FColor tint{static_cast<float>(wall.r) / 255, static_cast<float>(wall.g) / 255,
-                          static_cast<float>(wall.b) / 255, 1};
+    const SDL_FColor tint = to_float(flash ? kWhite : kWall);
     for (SDL_Vertex& v : walls_) v.color = tint;
     SDL_RenderGeometry(sdl_, nullptr, walls_.data(), static_cast<int>(walls_.size()), nullptr, 0);
 
@@ -202,14 +234,7 @@ void Renderer::maze(const Game& game) {
                 set_color(sdl_, kDot);
                 SDL_RenderFillRect(sdl_, &dot);
             } else if (item == Item::Pellet && pellets_lit) {
-                set_color(sdl_, kDot);
-                constexpr int radius = 8;
-                for (int dy = -radius; dy < radius; ++dy) {
-                    const float row = static_cast<float>(dy) + 0.5F;
-                    const float reach = std::round(std::sqrt(radius * radius - row * row));
-                    const SDL_FRect strip{c.x - reach, c.y + static_cast<float>(dy), 2 * reach, 1};
-                    SDL_RenderFillRect(sdl_, &strip);
-                }
+                disc(c, 8, kDot);
             }
         }
 }
@@ -217,9 +242,9 @@ void Renderer::maze(const Game& game) {
 void Renderer::sprite(SDL_Texture* sheet, int column, int row, SDL_FPoint c) {
     const SDL_FRect from{static_cast<float>(column * kFrame), static_cast<float>(row * kFrame), kFrame, kFrame};
     // Drawn on both edges of the board, so nobody pops in and out of the tunnel.
-    for (const float shift : {-static_cast<float>(kScreenWidth), 0.0F, static_cast<float>(kScreenWidth)}) {
+    for (const float shift : {-width_, 0.0F, width_}) {
         const float x = c.x - kSpriteSize / 2 + shift;
-        if (x <= -kSpriteSize || x >= kScreenWidth) continue;
+        if (x <= -kSpriteSize || x >= width_) continue;
         const SDL_FRect to{x, c.y - kSpriteSize / 2, kSpriteSize, kSpriteSize};
         SDL_RenderTexture(sdl_, sheet, &from, &to);
     }
@@ -272,16 +297,16 @@ void Renderer::ghost(const Game& game, const Ghost& g) {
 }
 
 void Renderer::hud(const Game& game, long best) {
-    constexpr float label = kMazeHeight + 18;
-    constexpr float value = kMazeHeight + 42;
+    const float label = height_ - kHudHeight + 18;
+    const float value = height_ - kHudHeight + 42;
     text("SCORE", 90, label, 2, kOrange);
     text(std::to_string(game.score()), 90, value, 2, kWhite);
-    text("BEST", kCentreX, label, 2, kOrange);
-    text(std::to_string(std::max(best, game.score())), kCentreX, value, 2, kWhite);
-    text("LEVEL", kScreenWidth - 90, label, 2, kOrange);
-    text(std::to_string(game.level()), kScreenWidth - 90, value, 2, kWhite);
+    text("BEST", width_ / 2, label, 2, kOrange);
+    text(std::to_string(std::max(best, game.score())), width_ / 2, value, 2, kWhite);
+    text("LEVEL", width_ - 90, label, 2, kOrange);
+    text(std::to_string(game.level()), width_ - 90, value, 2, kWhite);
     for (int i = 0; i < game.lives(); ++i)
-        sprite(pacman_.get(), 1, 1, {kCentreX + static_cast<float>(i * 34 - (game.lives() - 1) * 17), kMazeHeight + 78});
+        sprite(pacman_.get(), 1, 1, {width_ / 2 + static_cast<float>(i * 34 - (game.lives() - 1) * 17), height_ - kHudHeight + 78});
 }
 
 }  // namespace pac

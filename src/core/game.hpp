@@ -1,6 +1,7 @@
 #pragma once
 
 #include <random>
+#include <utility>
 #include <vector>
 
 #include "core/maze.hpp"
@@ -40,7 +41,9 @@ enum class Event : std::uint8_t { DotEaten, PelletEaten, GhostEaten, Died, Level
 
 class Game {
 public:
-    Game(Maze maze, std::uint32_t seed);
+    // Plays `mazes` in order, over and over, beginning with number `first`.
+    Game(std::vector<Maze> mazes, std::uint32_t seed, std::size_t first = 0);
+    Game(Maze maze, std::uint32_t seed) : Game(std::vector<Maze>{std::move(maze)}, seed) {}
 
     // Remembered until it becomes possible, so turning early at a corner works.
     void steer(Dir d) { wanted_ = d; }
@@ -49,8 +52,8 @@ public:
     // What happened during the last tick().
     const std::vector<Event>& events() const { return events_; }
 
-    const Maze& maze() const { return maze_; }
-    Item item(Cell c) const { return items_[static_cast<std::size_t>(maze_.index(c))]; }
+    const Maze& maze() const { return mazes_[current_]; }
+    Item item(Cell c) const { return items_[static_cast<std::size_t>(maze().index(c))]; }
     int items_left() const { return items_left_; }
     const Actor& pacman() const { return pacman_; }
     bool pacman_moving() const { return pacman_moving_; }
@@ -81,7 +84,8 @@ private:
     Dir choose_dir(const Ghost& g);
     Dir downhill(Cell from, const std::vector<int>& distances) const;
 
-    Maze maze_;
+    std::vector<Maze> mazes_;
+    std::size_t current_;
     std::mt19937 rng_;
     std::vector<int> to_exit_;
     std::vector<int> to_home_;

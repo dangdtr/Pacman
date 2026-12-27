@@ -21,7 +21,7 @@ cmake --build build --parallel
 
 | Key | Action |
 |---|---|
-| Arrows / WASD | Move. Press early and the turn happens at the next opening |
+| Arrows / WASD | Pick a map in the menu. In a game, move: press early and the turn happens at the next opening |
 | Esc | Pause, resume |
 | Space | Play, resume |
 | H / M / Q | Help / menu / quit |
@@ -42,7 +42,8 @@ Add `-DPACMAN_SANITIZE=ON` when configuring to run them under ASan and UBSan.
 - `tests/core_test.cpp`: rules, regressions for the 2021 gameplay bugs, and random full games.
 - `tests/app_test.cpp`: runs the real app without a display.
 
-The maze is one ASCII drawing in `src/core/maze.cpp`. Walls, dots, collisions and the picture all come from it.
+There are four mazes, from the original 19x19 up to 31x31, and each cleared level leads to the next.
+Each is one ASCII drawing in `src/core/maze.cpp`, so adding one is adding a drawing. Walls, dots, collisions and the picture all come from it.
 
 ## 2021 and 2026
 

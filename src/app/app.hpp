@@ -34,6 +34,7 @@ private:
     HighScores scores_;
 
     Screen screen_ = Screen::Menu;
+    std::size_t first_maze_ = 0;  // picked in the menu
     std::optional<Game> game_;
     Uint64 unspent_ns_ = 0;
     bool quit_ = false;

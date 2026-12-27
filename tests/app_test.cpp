@@ -39,7 +39,7 @@ void every_way_out_works(const std::filesystem::path& assets, const std::filesys
     play(assets, scores, {{50, SDLK_Q}});
     play(assets, scores, {{50, kCloseWindow}});
     play(assets, scores, {{50, SDLK_H}, {50, SDLK_M}, {50, SDLK_Q}});
-    play(assets, scores, {{50, SDLK_SPACE}, {100, SDLK_ESCAPE}, {50, SDLK_Q}});
+    play(assets, scores, {{50, SDLK_LEFT}, {50, SDLK_SPACE}, {100, SDLK_ESCAPE}, {50, SDLK_Q}});
     play(assets, scores, {{50, SDLK_SPACE}, {100, SDLK_ESCAPE}, {50, SDLK_SPACE}, {50, kCloseWindow}});
 }
 

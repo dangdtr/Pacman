@@ -5,6 +5,8 @@
 #include <iterator>
 #include <stdexcept>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "check.hpp"
 #include "core/game.hpp"
@@ -54,21 +56,47 @@ Dir towards_nearest_item(const Game& g) {
     return best;
 }
 
-void classic_maze_is_sound() {
-    const Maze& m = Maze::classic();
-    CHECK(m.width() == 19 && m.height() == 19);
-    CHECK(std::ranges::count(m.items(), Item::Dot) == 160);
-    CHECK(std::ranges::count(m.items(), Item::Pellet) == 4);
+// Floor cells still reachable from Pac-Man's start when `blocked` is taken away.
+int reachable(const Maze& m, Cell blocked) {
+    std::vector<char> seen(m.items().size(), 0);
+    const auto visit = [&](Cell c) {
+        if (m.tile(c) != Tile::Floor || c == blocked) return false;
+        return std::exchange(seen[static_cast<std::size_t>(m.index(c))], 1) == 0;
+    };
+    std::vector<Cell> open;
+    const Cell from = m.pacman_start() == blocked ? m.step(blocked, Dir::Left) : m.pacman_start();
+    if (visit(from)) open.push_back(from);
+    int count = 0;
+    while (!open.empty()) {
+        const Cell at = open.back();
+        open.pop_back();
+        ++count;
+        for (const Dir d : kDirs)
+            if (visit(m.step(at, d))) open.push_back(m.step(at, d));
+    }
+    return count;
+}
 
-    const auto reach = m.distances_to(m.pacman_start());
-    for (int y = 0; y < m.height(); ++y)
-        for (int x = 0; x < m.width(); ++x) {
-            if (m.tile({x, y}) != Tile::Floor) continue;
-            CHECK(reach[static_cast<std::size_t>(m.index({x, y}))] >= 0);
-            int exits = 0;
-            for (const Dir d : kDirs) exits += m.tile(m.step({x, y}, d)) == Tile::Floor;
-            CHECK(exits >= 2);  // a dead end would trap Pac-Man and force ghosts to reverse
-        }
+void every_maze_is_fair() {
+    CHECK(Maze::all().size() == 4);
+    CHECK(std::ranges::count(Maze::classic().items(), Item::Dot) == 160);
+    for (const Maze& m : Maze::all()) {
+        CHECK(std::ranges::count(m.items(), Item::Pellet) >= 4);
+        for (const GhostName g : {GhostName::Blinky, GhostName::Pinky, GhostName::Inky, GhostName::Clyde})
+            CHECK(m.ghost_start(g).has_value());
+        const int all = reachable(m, {-1, -1});
+        int floor = 0;
+        for (int y = 0; y < m.height(); ++y)
+            for (int x = 0; x < m.width(); ++x) {
+                CHECK(m.tile({x, y}) == m.tile({m.width() - 1 - x, y}));
+                if (m.tile({x, y}) != Tile::Floor) continue;
+                ++floor;
+                // One ghost must never be able to seal off a part of the maze, dead ends included.
+                CHECK(reachable(m, {x, y}) == all - 1);
+            }
+        CHECK(floor == all);
+    }
+    const Maze& m = Maze::classic();
     CHECK(m.is_tunnel({0, 9}) && m.is_tunnel({3, 9}) && !m.is_tunnel({4, 9}));
     CHECK(m.is_tunnel({18, 9}) && !m.is_tunnel({9, 15}));
 }
@@ -174,36 +202,46 @@ void ghosts_recover_their_speed_after_a_fright() {
     CHECK(std::abs(recovered - normal) < normal / 10);
 }
 
-void clearing_every_item_and_nothing_less_wins() {
+std::string without_ghosts(const Maze& m) {
     std::string text;
-    const Maze& classic = Maze::classic();
-    for (int y = 0; y < classic.height(); ++y) {  // the classic level without its ghosts
-        for (int x = 0; x < classic.width(); ++x) {
-            const Item item = classic.items()[static_cast<std::size_t>(classic.index({x, y}))];
-            const Tile tile = classic.tile({x, y});
-            text += Cell{x, y} == classic.pacman_start() ? 'P'
-                    : tile == Tile::Wall                ? '#'
-                    : tile == Tile::Door                ? '-'
-                    : item == Item::Dot                 ? '.'
-                    : item == Item::Pellet              ? 'o'
-                                                        : ' ';
+    for (int y = 0; y < m.height(); ++y) {
+        for (int x = 0; x < m.width(); ++x) {
+            const Item item = m.items()[static_cast<std::size_t>(m.index({x, y}))];
+            const Tile tile = m.tile({x, y});
+            text += Cell{x, y} == m.pacman_start() ? 'P'
+                    : tile == Tile::Wall          ? '#'
+                    : tile == Tile::Door          ? '-'
+                    : item == Item::Dot           ? '.'
+                    : item == Item::Pellet        ? 'o'
+                                                  : ' ';
         }
         text += '\n';
     }
-    Game g{Maze{text}, 1};
-    const bool cleared = run_until(
-        g,
-        [&] {
-            if (g.pacman().progress == 0 || g.pacman().progress > kCellUnits - 100)
-                g.steer(towards_nearest_item(g));
-            return happened(g, Event::LevelCleared);
-        },
-        5 * kMinute);
-    CHECK(cleared);
-    CHECK(g.items_left() == 0);
-    CHECK(g.score() == 160 * 10 + 4 * 50);
-    CHECK(run_until(g, [&] { return g.level() == 2; }));
-    CHECK(g.items_left() == 164 && g.lives() == 3);
+    return text;
+}
+
+// Clears every maze in turn, starting from the second, and ends up where it began.
+void clearing_every_item_and_nothing_less_wins() {
+    std::vector<Maze> mazes;
+    for (const Maze& m : Maze::all()) mazes.emplace_back(without_ghosts(m));
+    Game g{mazes, 1, 1};
+    long expected = 0;
+    for (std::size_t i = 1; i <= mazes.size(); ++i) {
+        const Maze& m = mazes[i % mazes.size()];
+        CHECK(g.maze() == m && g.level() == static_cast<int>(i));
+        expected += 10 * std::ranges::count(m.items(), Item::Dot) + 50 * std::ranges::count(m.items(), Item::Pellet);
+        CHECK(run_until(
+            g,
+            [&] {
+                if (g.pacman().progress == 0 || g.pacman().progress > kCellUnits - 100)
+                    g.steer(towards_nearest_item(g));
+                return happened(g, Event::LevelCleared);
+            },
+            5 * kMinute));
+        CHECK(g.items_left() == 0 && g.score() == expected);
+        CHECK(run_until(g, [&] { return g.phase() == Phase::Ready; }));
+    }
+    CHECK(g.maze() == mazes[1] && g.lives() == 3);
 }
 
 void random_play_keeps_the_rules() {
@@ -211,7 +249,7 @@ void random_play_keeps_the_rules() {
     int left_house = 0;
     for (std::uint32_t seed = 1; seed <= 60; ++seed) {
         std::mt19937 input{seed};
-        Game g{Maze::classic(), seed};
+        Game g{Maze::all(), seed, seed % Maze::all().size()};
         long expected = 0;
         for (int i = 0; i < 6 * kMinute && g.phase() != Phase::GameOver; ++i) {
             if (i % 15 == 0) g.steer(input() % 3 == 0 ? static_cast<Dir>(input() % 4) : towards_nearest_item(g));
@@ -275,7 +313,7 @@ void high_scores_survive_a_restart() {
 }  // namespace
 
 int main() {
-    classic_maze_is_sound();
+    every_maze_is_fair();
     maze_parsing_is_strict_but_forgives_blank_lines();
     pacman_and_ghost_cannot_pass_through_each_other();
     tunnel_wraps_both_ways();
