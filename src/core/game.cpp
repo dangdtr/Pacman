@@ -25,16 +25,16 @@ constexpr std::array kReleaseTicks{0, seconds(1), seconds(4), seconds(8)};
 
 // Units per tick, i.e. ten times the speed in tiles per second.
 constexpr int kPacmanSpeed = 80;
-constexpr int kGhostSpeed = 72;
+constexpr int kGhostSpeed = 64;
 constexpr int kGhostSpeedPerLevel = 3;
-constexpr int kGhostSpeedMax = 84;
+constexpr int kGhostSpeedMax = 78;
 constexpr int kFrightenedSpeed = 45;
 constexpr int kTunnelSpeed = 45;
 constexpr int kEatenSpeed = 160;
 
 constexpr int kTouchDistance = kCellUnits * 6 / 10;
 
-constexpr int fright_ticks(int level) { return seconds(std::max(7 - level, 2)); }
+constexpr int fright_ticks(int level) { return seconds(std::max(9 - level, 3)); }
 
 int squared_distance(Cell a, Cell b) {
     const int dx = a.x - b.x;
