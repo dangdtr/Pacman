@@ -1,2 +1,4 @@
-.md
-/SDL
+build*/
+.DS_Store
+.vscode/
+.idea/

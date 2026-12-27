@@ -1,36 +1,60 @@
-# Pacman
-C++ & SDL2 Pacman Clone, project of Advanced Programming (INT2215)
+# Pac-Man
 
-# Installation
+A Pac-Man clone in C++20 and SDL3. I first wrote it in 2021 as my first-year project for
+Advanced Programming (INT2215), and remade it in 2026: one engineer, one AI pair, six years later.
 
-## Requirement: **Using x86_64**
-  * [CodeBlock](https://sourceforge.net/projects/codeblocks/)
-  * [MinGW](https://sourceforge.net/projects/mingw-w64/files/Toolchains%20targetting%20Win32/Personal%20Builds/mingw-builds/installer/mingw-w64-install.exe/download)
-  * [SDL2 Graphic Library](https://drive.google.com/drive/folders/1mjlb9ViC-MPrLuh3Q5_GcDl1UzFN3Wtx?usp=sharing): download and move them folder contains `*.cbp` (It is workspace)
- 
-## How to run:
-  * Option 1: Open `*.cbp` with CodeBlock, then click `*Run*` or press `*F9*`
-  * Option 2: Click *.exe to run
+![Gameplay](docs/play.png)
 
-# Config with Visual Studio Code (VSCode)
+The original is still in the history: [`bddb574`](https://github.com/dangdtr/Pacman/tree/bddb574)
+([video](https://youtu.be/uUaygTeQNYE)).
 
-## Requirement:
-* As above
-* [Visual Studio Code](https://code.visualstudio.com/download)
+## Build and run
 
-## How to run
-* Press `F5`
+Needs CMake 3.24+ and a C++20 compiler. SDL 3.4 is used if installed (`brew install sdl3`),
+otherwise CMake downloads and builds it.
 
-## Explain
+```sh
+cmake -S . -B build
+cmake --build build --parallel
+./build/pacman
+```
 
-Dùng Tiếng Việt nhé :D
-* Để chạy SDL2 trong VSCode thì vần copy cái folder `.vscode` và folder SDL2 (tải ở link trên) vào project của bạn.
-* Tại sao cần tải Codeblock? Vì khi bắt đầu học các bạn sẽ dùng Codeblock để setup, do đó mình dùng luôn cái gcc/g++/gdb (MinGW) của Codeblock để bước đầu có thể chạy được luôn.
-* Config thế nào? (${workspaceFolder} là thư mục gốc của project)
-	* File `c_cpp_properties.json`: Dòng 7->10 là đường dẫn đến include của SDL (gốc, hình ảnh, âm thanh và ttf). Dòng 20: dùng MinGW của Codeblock, thay đổi thì để ý dấu gạch `/`.
-	* File `launch.json`: dòng 15 dùng MinGW (gdb) của Codeblock, thay đổi thì để ý dấu gạch `\\`. 
-	* File `tasks.json`: file này thì nếu đổi thì đổi path của cái thư viện SDL thôi. Tự mò nhé.
-	
-	
-# Demonstrate
-- [Youtube](https://youtu.be/uUaygTeQNYE)
+| Key | Action |
+|---|---|
+| Arrows / WASD | Move. Press early and the turn happens at the next opening |
+| Esc | Pause, resume |
+| Space | Play, resume |
+| H / M / Q | Help / menu / quit |
+
+## Tests
+
+```sh
+ctest --test-dir build --output-on-failure -j3
+```
+
+Add `-DPACMAN_SANITIZE=ON` when configuring to run them under ASan and UBSan.
+
+## Layout
+
+- `src/core`: the rules. No SDL, fixed 120 Hz ticks, integer positions, so a seed and the inputs
+  fully determine a game.
+- `src/app`: window, drawing, sound and input.
+- `tests/core_test.cpp`: rules, regressions for the 2021 gameplay bugs, and random full games.
+- `tests/app_test.cpp`: runs the real app without a display.
+
+The maze is one ASCII drawing in `src/core/maze.cpp`. Walls, dots, collisions and the picture all come from it.
+
+## 2021 and 2026
+
+| 2021 | 2026 |
+|---|---|
+| Pac-Man and a ghost could swap tiles and pass through each other | Continuous positions and a distance check |
+| Quitting from the menu or pause left the process running | One loop, one `quit` flag, RAII for SDL objects |
+| Eating a ghost at 174 points won the level four dots early | A level ends when no items are left |
+| Releasing a key also steered | Only key presses steer, and turns are buffered |
+| A trailing newline in `map.txt` erased every dot, a missing file hung the game | The maze is compiled in and validated |
+| High scores were never saved | Saved after every game |
+| Ghosts stayed slow for good after the first power pellet | Speed follows each ghost's own state |
+| All four ghosts moved at random | Blinky, Pinky, Inky and Clyde with scatter and chase |
+| 8 frames per second | As fast as the display |
+| 22 DLLs and an `.exe` in git | One dependency, fetched by CMake |
